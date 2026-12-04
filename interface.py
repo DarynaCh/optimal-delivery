@@ -1,3 +1,8 @@
+# cd "C:\Users\Acer\Desktop\комп. проєкт"
+# cd "C:\Users\lidia\OneDrive\Документи\programming_hw"
+# streamlit run main_interface.py
+# cd "C:\Users\Acer\Desktop\комп. проєкт"
+# streamlit run main_interface.py
 
 #interface
 import streamlit as st #Streamlit — бібліотека для створення вебзастосунків за допомогою Python.
@@ -6,27 +11,22 @@ import pandas as pd #Pandas — бібліотека для роботи з та
 import folium  #Folium — бібліотека для створення інтерактивних карт у Python
 from streamlit_folium import st_folium #відображає Folium-карти як інтерактивний елемент
 from geopy.geocoders import Nominatim
+from geopy.distance import geodesic
+
 
 st.set_page_config(page_title="Оптимальна доставка", layout="wide")
 st.title("Оптимальна доставка замовлень")
 
 st.subheader("Оформлення замовлення")
-lorries = st.number_input("Кількість вантажівок", min_value=1, max_value=50, value=3, step=1)
-t = st.number_input("Вантажопідйомність (т)", min_value=1, max_value=50, value=3, step=1)
-
-trucks = pd.DataFrame({
-    "Вантажівка": [f"№{i + 1}" for i in range(int(lorries))],
-    "Вантажопідйомність (т)": [t] * int(lorries),
-})
-trucks = st.data_editor(trucks, hide_index=True, disabled=["Вантажівка"])
+trucks = st.number_input("Кількість вантажівок", min_value=1, max_value=50, value=3, step=1)
+capacity = st.number_input("Вантажопідйомність (т)", min_value=1, max_value=50, value=3, step=1)
 
 
-
-#karina
 st.subheader("Місця призначення")
 VYNNYKY = (49.8200, 24.1350)
 geolocator = Nominatim(user_agent="vynnyky-delivery-app")
 COLS = ["Адреса", "Тип товару", "Тонаж (т)", "lat", "lon"]
+WAREHOUSE = (49.822982, 24.152106)
 
 #st.session_state - збереження даних між перезапусками коду в Streamlit
 if "points" not in st.session_state:
@@ -35,6 +35,22 @@ if "last_click" not in st.session_state:
     st.session_state.last_click = None
 if "ver" not in st.session_state:
     st.session_state.ver = 0
+
+
+def make_matrix(points):
+    # склад іде за 0 індексом бтв
+    coords = [WAREHOUSE]
+    for p in points:
+        coords.append((p["lat"], p["lon"]))
+
+    matrix = []
+    for a in coords:
+        row = []
+        for b in coords:
+            row.append(round(geodesic(a, b).km, 2))
+        matrix.append(row)
+    return matrix
+
 
 # Таблиця
 def check_address(b):
@@ -81,11 +97,64 @@ if b2.button("Очистити все"):
     st.rerun()
 st.session_state.points = edited.to_dict("records")
 
+if st.button("Завершити замовлення"):
+    points = st.session_state.points
+    if len(points) == 0:
+        st.error("Додайте хоча б один пункт призначення")
+    else:
+        total = 0
+        weights_ok = True
+        too_heavy = False
+        for p in points:
+            total += p["Тонаж (т)"]
+            if p["Тонаж (т)"] <= 0:
+                weights_ok = False
+            if p["Тонаж (т)"] > capacity:
+                too_heavy = True
+
+        if not weights_ok:
+            st.error("У кожного пункту вага має бути більшою за 0")
+        elif too_heavy:
+            st.error("Є вантаж, більший за вантажопідйомність однієї вантажівки")
+        elif total > trucks * capacity:
+            st.error("Вантажі не поміщаються у вантажівки")
+        else:
+            addresses = ["Склад"]
+            weights = [0]
+            for p in points:
+                addresses.append(p["Адреса"])
+                weights.append(p["Тонаж (т)"])
+
+            graph = {
+                "trucks": trucks,
+                "capacity": capacity,
+                "addresses": addresses,
+                "weights": weights,
+                "matrix": make_matrix(points),
+            }
+            st.session_state.graph = graph
+            st.success("Замовлення збережено!")
+            st.session_state.routes = [[0] + list(range(1, len(addresses))) + [0]]
+
+if "routes" in st.session_state:
+    graph = st.session_state.graph
+    st.subheader("Маршрути для водіїв")
+    for number, route in enumerate(st.session_state.routes, start=1):
+        st.write(f"**Вантажівка {number}**")
+        rows = []
+        for step, i in enumerate(route):
+            rows.append({
+                "Крок": step,
+                "Адреса": graph["addresses"][i],
+                "Вага (т)": graph["weights"][i],
+            })
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+
 st.caption("Клікніть на карті, щоб додати місце призначення.")
 
 # Карта з маркерами вже доданих точок
 m = folium.Map(location=VYNNYKY, zoom_start=14)
-folium.Marker([49.822982, 24.152106], icon=folium.Icon(color='red')).add_to(m)
+folium.Marker(WAREHOUSE, icon=folium.Icon(color='red')).add_to(m)
 for p in st.session_state.points:
     folium.Marker([p["lat"], p["lon"]], tooltip=p["Адреса"]).add_to(m)
 
