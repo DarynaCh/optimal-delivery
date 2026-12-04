@@ -1,9 +1,3 @@
-# cd "C:\Users\Acer\Desktop\комп. проєкт"
-# cd "C:\Users\lidia\OneDrive\Документи\programming_hw"
-# streamlit run main_interface.py
-# cd "C:\Users\Acer\Desktop\комп. проєкт"
-# streamlit run main_interface.py
-
 #interface
 import streamlit as st #Streamlit — бібліотека для створення вебзастосунків за допомогою Python.
 import pandas as pd #Pandas — бібліотека для роботи з табличними даними
@@ -134,11 +128,11 @@ if st.button("Завершити замовлення"):
             }
             st.session_state.graph = graph
             st.success("Замовлення збережено!")
-            st.session_state.routes = [[0] + list(range(1, len(addresses))) + [0]]
 
 if "routes" in st.session_state:
     graph = st.session_state.graph
     st.subheader("Маршрути для водіїв")
+    st.info("демо -показано маршрут у порядку введеня")
     for number, route in enumerate(st.session_state.routes, start=1):
         st.write(f"**Вантажівка {number}**")
         rows = []
@@ -181,4 +175,3 @@ if click and click != st.session_state.last_click:
 
     except Exception as e:
         st.warning("Не вдалося визначити адресу. Спробуйте ще раз.")
-        st.write(e)
