@@ -1,0 +1,21 @@
+{
+  "depot": "Склад",
+  "nodes": ["Склад", "A", "B", "C", "D"],
+  "edges": [
+    {"from": "Склад", "to": "A", "distance": 5},
+    {"from": "A", "to": "B", "distance": 3},
+    {"from": "Склад", "to": "C", "distance": 7},
+    {"from": "A", "to": "D", "distance": 2},
+    {"from": "C", "to": "D", "distance": 4}
+  ],
+  "trucks": [
+    {"id": "T1", "capacity": 100},
+    {"id": "T2", "capacity": 80}
+  ],
+  "items": [
+    {"id": "I1", "weight": 30, "destination": "B"},
+    {"id": "I2", "weight": 50, "destination": "D"},
+    {"id": "I3", "weight": 20, "destination": "C"},
+    {"id": "I4", "weight": 40, "destination": "B"}
+  ]
+}
