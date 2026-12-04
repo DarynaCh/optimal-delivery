@@ -4,8 +4,8 @@ import pandas as pd #Pandas — бібліотека для роботи з та
 #map
 import folium  #Folium — бібліотека для створення інтерактивних карт у Python
 from streamlit_folium import st_folium #відображає Folium-карти як інтерактивний елемент
-from geopy.geocoders import Nominatim
-from geopy.distance import geodesic
+from geopy.geocoders import Nominatim #перетворює адресу на координати і навпаки
+from geopy.distance import geodesic #рахує відстань між координатами
 
 
 st.set_page_config(page_title="Оптимальна доставка", layout="wide")
@@ -70,6 +70,7 @@ with st.form('manual_form', clear_on_submit=True):
 df = pd.DataFrame(st.session_state.points, columns=COLS)
 edited = st.data_editor(
     df,
+    height=250, #для того щоб не росло вниз
     key=f"points_table_{st.session_state.ver}",
     hide_index=True,
     column_order=["Адреса", "Тип товару", "Тонаж (т)"],
@@ -81,7 +82,7 @@ edited = st.data_editor(
 )
 
 b1, b2, _ = st.columns([1, 1, 4])
-if b1.button("Видалити останню колонку") and st.session_state.points:
+if b1.button("Видалити останній рядок") and st.session_state.points:
     st.session_state.points.pop()
     st.session_state.ver += 1
     st.rerun()
@@ -128,6 +129,7 @@ if st.button("Завершити замовлення"):
             }
             st.session_state.graph = graph
             st.success("Замовлення збережено!")
+            st.session_state.routes = [[0] + list(range(1, len(addresses))) + [0]]
 
 if "routes" in st.session_state:
     graph = st.session_state.graph
