@@ -1,17 +1,21 @@
-# ---- ваше: товари в одну адресу в одну зупинку
-def make_stops(items, depot):
-    stops = {}
-    for item in items:
-        place = item["destination"]
-        if place == depot:
-            continue
-        if place not in stops:
-            stops[place] = 0
-        stops[place] += item["weight"]
-    return stops
+import random
+import math
+
+# def make_stops(items, depot):
+#     stops = {}
+#     for item in items:
+#         place = item["destination"]
+#         if place == depot:
+#             continue
+#         if place not in stops:
+#             stops[place] = 0
+#         stops[place] += item["weight"]
+#     return stops
 
 
 def two_opt(route, matrix):
+    temp = 100.0
+    cooling = 0.995
     improved = True
     while improved:
         improved = False
@@ -30,7 +34,11 @@ def two_opt(route, matrix):
                     + matrix[route[i]][route[j]]
                     + delta_reverse
                 )
-                if (new - old) < best_delta:
+
+                delta = new - old
+                if delta < best_delta or (
+                    temp > 1e-4 and random.random() < math.exp(-delta / temp)
+                ):
                     best_delta = new - old
                     best_move = i, j
         if best_move:
@@ -38,6 +46,7 @@ def two_opt(route, matrix):
             route[best_move[0] : best_move[1]] = route[best_move[0] : best_move[1]][
                 ::-1
             ]
+        temp *= cooling
     return route
 
 
@@ -96,36 +105,36 @@ def route_length(route, dist):
     return summary_dist
 
 
-def my_permutations(lst):
-    """
-    function returns all possible permutations
-    """
-    if len(lst) <= 1:
-        return [lst]
-    result = []
-    for i in range(len(lst)):
-        first = lst[i]
-        rest = lst[:i] + lst[i + 1 :]
-        for p in my_permutations(rest):
-            result.append([first] + p)
-    return result
+# def my_permutations(lst):
+#     """
+#     function returns all possible permutations
+#     """
+#     if len(lst) <= 1:
+#         return [lst]
+#     result = []
+#     for i in range(len(lst)):
+#         first = lst[i]
+#         rest = lst[:i] + lst[i + 1 :]
+#         for p in my_permutations(rest):
+#             result.append([first] + p)
+#     return result
 
 
-def best_way(warehouse, stops, dist):
-    """
-    function finds the best way for the delivering
-    """
-    all_variants = my_permutations(stops)
-    best_len = 10**100
-    best_route = []
-    for lst in all_variants:
-        lst = [warehouse] + lst
-        lst.append(warehouse)
-        route = route_length(lst, dist)
-        best_len = min(best_len, route)
-        if best_len == route:
-            best_route = lst
-    return (best_len, best_route)
+# def best_way(warehouse, stops, dist):
+#     """
+#     function finds the best way for the delivering
+#     """
+#     all_variants = my_permutations(stops)
+#     best_len = float("inf")
+#     best_route = []
+#     for lst in all_variants:
+#         lst = [warehouse] + lst
+#         lst.append(warehouse)
+#         route = route_length(lst, dist)
+#         best_len = min(best_len, route)
+#         if best_len == route:
+#             best_route = lst
+#     return (best_len, best_route)
 
 
 def held_karp(warehouse, stops, dist):
@@ -155,7 +164,7 @@ def held_karp(warehouse, stops, dist):
                     new_table[new_vis_shops] = new_distance
                     from_which_shop[new_vis_shops] = current_shop
         table = new_table
-    best_distance = 10**100
+    best_distance = float("inf")
     best_last_shop = ""
     for (_, last_shop), distance in table.items():
         distance += dist[last_shop][warehouse]
@@ -186,12 +195,12 @@ def split_cargo(demand, matrix, max_cap):
     return new_demand, origin, [[matrix[a][b] for b in origin] for a in origin]
 
 
-def savings(demand, matrix, caps):
+def clarke_wright(demand, matrix, cap):
     points = [i for i in range(1, len(demand)) if demand[i] > 0]
     routes = {i: [i] for i in points}
-    loads = {i: demand[i] for i in points}
+    weights = list(demand)
     where = list(range(len(demand)))
-    pairs = sorted(
+    savings = sorted(
         [
             (matrix[i][0] + matrix[0][j] - matrix[i][j], i, j)
             for i in points
@@ -200,21 +209,20 @@ def savings(demand, matrix, caps):
         ],
         reverse=True,
     )
-
-    for gain, i, j in pairs:
-        if gain <= 0 and len(routes) <= len(caps):
+    for gain, i, j in savings:
+        if gain <= 0:
             break
         a, b = where[i], where[j]
-        if a == b or routes[a][-1] != i or routes[b][0] != j:
-            continue
-        weight = loads[a] + loads[b]
-        if weight > max(caps):
-            continue
-        for p in routes[b]:
-            where[p] = a
-        routes[a] += routes.pop(b)
-        loads[a] = weight
-        del loads[b]
+        if (
+            a != b
+            and routes[a][-1] == i
+            and routes[b][0] == j
+            and weights[a] + weights[b] <= cap
+        ):
+            for p in routes[b]:
+                where[p] = a
+            routes[a] += routes.pop(b)
+            weights[a] += weights[b]
     return list(routes.values())
 
 
@@ -226,18 +234,59 @@ def optimize_route(route, matrix):
     return two_opt(route, matrix)
 
 
-def plan(matrix, demand, trucks):
-    cap = max(trucks)
-    demand, origin, matrix = split_cargo(demand, matrix, cap)
-    trips = savings(demand, matrix, [cap] * len(demand))
-    routes = [[0] + r + [0] for r in trips]
-    caps = [cap] * len(routes)
-    best = sum(route_length(r, matrix) for r in routes)
+def assign_trips(routes, demand, trucks, matrix, origin):
+    result = [[] for _ in trucks]
+    distances = [0] * len(trucks)
+    routes = sorted(routes, key=lambda r: route_length(r, matrix), reverse=True)
+    for route in routes:
+        if len(route) <= 2:
+            continue
+        weight = sum(demand[i] for i in route)
+        available = [i for i in range(len(trucks)) if trucks[i] >= weight]
+        truck = min(available, key=lambda i: (distances[i], trucks[i]))
+        result[truck].append([(origin[i], demand[i]) for i in route])
+        distances[truck] += route_length(route, matrix)
+    return (max(distances), sum(distances)), result
+
+
+def balance_routes(routes, demand, trucks, matrix, origin):
+    routes = [r for r in routes if len(r) > 2]
+    best_score, best_result = assign_trips(routes, demand, trucks, matrix, origin)
     while True:
-        routes = two_opt_star(routes, demand, caps, matrix)
-        routes = [optimize_route(r, matrix) for r in routes]
-        now = sum(route_length(r, matrix) for r in routes)
-        if now >= best:
-            break
-        best = now
-    return [[origin[i] for i in r] for r in routes if len(r) > 2]
+        best_routes = None
+        for k, route in enumerate(routes):
+            for i in range(2, len(route) - 1):
+                a = route[:i] + [0]
+                b = [0] + route[i:]
+                candidate = routes[:k] + [a, b] + routes[k + 1 :]
+                score, result = assign_trips(candidate, demand, trucks, matrix, origin)
+                if score < best_score:
+                    best_score = score
+                    best_result = result
+                    best_routes = candidate
+        if best_routes is None:
+            return best_score, best_result
+        routes = best_routes
+
+
+def plan(matrix, demand, trucks):
+    best_score = (float("inf"), float("inf"))
+    best_result = None
+    for cap in sorted(set(trucks), reverse=True):
+        weights, origin, new_matrix = split_cargo(demand, matrix, cap)
+        trips = clarke_wright(weights, new_matrix, cap)
+        routes = [[0] + r + [0] for r in trips]
+        caps = [cap] * len(routes)
+        best = sum(route_length(r, new_matrix) for r in routes)
+        while True:
+            candidate = [r.copy() for r in routes]
+            candidate = two_opt_star(candidate, weights, caps, new_matrix)
+            candidate = [optimize_route(r, new_matrix) for r in candidate]
+            now = sum(route_length(r, new_matrix) for r in candidate)
+            if now >= best:
+                break
+            routes, best = candidate, now
+        score, result = balance_routes(routes, weights, trucks, new_matrix, origin)
+        if score < best_score:
+            best_score, best_result = score, result
+    return best_result
