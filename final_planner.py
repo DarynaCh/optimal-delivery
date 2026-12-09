@@ -37,7 +37,7 @@ def two_opt(route, matrix):
 
                 delta = new - old
                 if delta < best_delta or (
-                    temp > 1e-4 and random.random() < math.exp(-delta / temp)
+                    delta > 0 and temp > 1e-4 and random.random() < math.exp(-delta / temp)
                 ):
                     best_delta = new - old
                     best_move = i, j
