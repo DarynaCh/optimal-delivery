@@ -1,179 +1,180 @@
-#interface
-import streamlit as st #Streamlit — бібліотека для створення вебзастосунків за допомогою Python.
-import pandas as pd #Pandas — бібліотека для роботи з табличними даними
-#map
-import folium  #Folium — бібліотека для створення інтерактивних карт у Python
-from streamlit_folium import st_folium #відображає Folium-карти як інтерактивний елемент
-from geopy.geocoders import Nominatim #перетворює адресу на координати і навпаки
-from geopy.distance import geodesic #рахує відстань між координатами
+import streamlit as st
+import pandas as pd
+from geopy.geocoders import Nominatim
+from geopy.distance import geodesic
+from geopy.extra.rate_limiter import RateLimiter
+import os
+import tempfile
 
-
-st.set_page_config(page_title="Оптимальна доставка", layout="wide")
-st.title("Оптимальна доставка замовлень")
-
-st.subheader("Оформлення замовлення")
-trucks = st.number_input("Кількість вантажівок", min_value=1, max_value=50, value=3, step=1)
-capacity = st.number_input("Вантажопідйомність (т)", min_value=1, max_value=50, value=3, step=1)
-
-
-st.subheader("Місця призначення")
-VYNNYKY = (49.8200, 24.1350)
-geolocator = Nominatim(user_agent="vynnyky-delivery-app")
-COLS = ["Адреса", "Тип товару", "Тонаж (т)", "lat", "lon"]
-WAREHOUSE = (49.822982, 24.152106)
-
-#st.session_state - збереження даних між перезапусками коду в Streamlit
-if "points" not in st.session_state:
-    st.session_state.points = []
-if "last_click" not in st.session_state:
-    st.session_state.last_click = None
-if "ver" not in st.session_state:
-    st.session_state.ver = 0
-
-
-def make_matrix(points):
-    # склад іде за 0 індексом бтв
-    coords = [WAREHOUSE]
-    for p in points:
-        coords.append((p["lat"], p["lon"]))
-
-    matrix = []
-    for a in coords:
-        row = []
-        for b in coords:
-            row.append(round(geodesic(a, b).km, 2))
-        matrix.append(row)
-    return matrix
-
-
-# Таблиця
-def check_address(b):
-    if b:
-        try:
-            loc = geolocator.geocode(manual, language = 'uk', timeout = 10)
-        except Exception:
-            loc = None
-        if loc is None:
-            st.error("Введіть адресу!")
-        elif "Винники" not in loc.address:
-            st.error("Такої адреси у Винниках не знайдено")
-        else:
-            st.session_state.points.append(
-                {"Адреса": loc.address, "Тип товару": "", "Тонаж (т)": 0.0, "lat": loc.latitude, "lon": loc.longitude}
-            )
-            st.session_state.ver += 1
-            st.rerun()
-with st.form('manual_form', clear_on_submit=True):
-    manual = st.text_input("Адреса (ввід вручну)", placeholder ="За таким шаблоном: вулиця номер будинку, місто")
-    submitted = st.form_submit_button('+')
-    check_address(submitted)
-df = pd.DataFrame(st.session_state.points, columns=COLS)
-edited = st.data_editor(
-    df,
-    height=250, #для того щоб не росло вниз
-    key=f"points_table_{st.session_state.ver}",
-    hide_index=True,
-    column_order=["Адреса", "Тип товару", "Тонаж (т)"],
-    column_config={
-        "Тонаж (т)": st.column_config.NumberColumn(
-            "Тонаж (т)", min_value=0.0, max_value=10, step=0.1
-        ),
-    },
-)
-
-b1, b2, _ = st.columns([1, 1, 4])
-if b1.button("Видалити останній рядок") and st.session_state.points:
-    st.session_state.points.pop()
-    st.session_state.ver += 1
-    st.rerun()
-if b2.button("Очистити все"):
-    st.session_state.points = []
-    st.session_state.ver += 1
-    st.rerun()
-st.session_state.points = edited.to_dict("records")
-
-if st.button("Завершити замовлення"):
-    points = st.session_state.points
-    if len(points) == 0:
-        st.error("Додайте хоча б один пункт призначення")
-    else:
-        total = 0
-        weights_ok = True
-        too_heavy = False
-        for p in points:
-            total += p["Тонаж (т)"]
-            if p["Тонаж (т)"] <= 0:
-                weights_ok = False
-            if p["Тонаж (т)"] > capacity:
-                too_heavy = True
-
-        if not weights_ok:
-            st.error("У кожного пункту вага має бути більшою за 0")
-        elif too_heavy:
-            st.error("Є вантаж, більший за вантажопідйомність однієї вантажівки")
-        elif total > trucks * capacity:
-            st.error("Вантажі не поміщаються у вантажівки")
-        else:
-            addresses = ["Склад"]
-            weights = [0]
-            for p in points:
-                addresses.append(p["Адреса"])
-                weights.append(p["Тонаж (т)"])
-
-            graph = {
-                "trucks": trucks,
-                "capacity": capacity,
-                "addresses": addresses,
-                "weights": weights,
-                "matrix": make_matrix(points),
-            }
-            st.session_state.graph = graph
-            st.success("Замовлення збережено!")
-            st.session_state.routes = [[0] + list(range(1, len(addresses))) + [0]]
-
-if "routes" in st.session_state:
-    graph = st.session_state.graph
-    st.subheader("Маршрути для водіїв")
-    st.info("демо -показано маршрут у порядку введеня")
-    for number, route in enumerate(st.session_state.routes, start=1):
-        st.write(f"**Вантажівка {number}**")
-        rows = []
-        for step, i in enumerate(route):
-            rows.append({
-                "Крок": step,
-                "Адреса": graph["addresses"][i],
-                "Вага (т)": graph["weights"][i],
-            })
-        st.dataframe(pd.DataFrame(rows), hide_index=True)
-
-st.caption("Клікніть на карті, щоб додати місце призначення.")
-
-# Карта з маркерами вже доданих точок
-m = folium.Map(location=VYNNYKY, zoom_start=14)
-folium.Marker(WAREHOUSE, icon=folium.Icon(color='red')).add_to(m)
-for p in st.session_state.points:
-    folium.Marker([p["lat"], p["lon"]], tooltip=p["Адреса"]).add_to(m)
-
-out = st_folium(m, height=500, use_container_width=True,
-                returned_objects=["last_clicked"])
-
-# Обробка кліку
-click = out.get("last_clicked") if out else None
-if click and click != st.session_state.last_click:
-    st.session_state.last_click = click
-    lat, lon = click["lat"], click["lng"]
-    #перетворення координат на адресу
+st.title("Оптимальна доставка")
+file_delivery = st.file_uploader("Вкладіть текстовий файл,де данні записані в такому форматі: Адреса, товар, вага. Вкінці файлу має бути інформація про вантажівки у форматі: #Номер вантажівки, вантажопідйомність")
+if file_delivery is None:
+    st.stop()
+geolocator = Nominatim(user_agent="optimal-delivery-app-karina-2026", timeout=10)
+geocode = RateLimiter(geolocator.geocode, min_delay_seconds=1)
+def check_existance_address(user_input):
     try:
-        loc = geolocator.reverse((lat, lon), language="uk")
-        address = loc.address if loc else f"{lat:.5f}, {lon:.5f}"
-        if "Винники" not in address:
-            st.warning("Служба доставки працює лише на території Винників!")
-        else:
-            st.session_state.points.append(
-                    {"Адреса": address, "Тип товару": "", "Тонаж (т)": 0.0, "lat": lat, "lon": lon}
-                )
-            st.session_state.ver += 1
-            st.rerun()
+        location = geocode(user_input)
+        return location is not None
+    except Exception:
+        st.error("Помилка сервісу перевірки адрес!")
+        return False
 
-    except Exception as e:
-        st.warning("Не вдалося визначити адресу. Спробуйте ще раз.")
+def read_file(file_path):
+    result_address = []
+    lorries = []
+    with open (file_path, 'r', encoding='UTF_8') as file:
+        for line in file:
+            if not line.startswith('#'):
+                clear_line = line.strip(' .,;')
+                address, goods, kg = clear_line.split(',')
+                address = address.lstrip('м. ')
+                goods = goods.strip()
+                kg = kg.strip()
+                if check_existance_address(address):
+                    result_address.append([[address],[goods],[kg]])
+            else:
+                line = line.lstrip('#')
+                clear_line = line.strip()
+                try:
+                    number_lorry, t = clear_line.split(',')
+                    number_lorry = number_lorry.strip()
+                    t = t.strip()
+                except Exception:
+                    continue
+                lorries.append([number_lorry, t])
+    return (result_address, lorries)
+with tempfile.NamedTemporaryFile(delete=False) as tmp:
+    tmp.write(file_delivery.getvalue())
+    tmp_path = tmp.name
+address, lorry = read_file(tmp_path)
+os.remove(tmp_path)
+button_create_table = st.button('Оформити замовлення')
+def create_table_loc(loc):
+    location = []
+    tovar = []
+    vaga = []
+    for i in loc:
+        location.append(i[0])
+        tovar.append(i[1])
+        vaga.append(i[2])
+    table_data = {
+        'Місто': location,
+        'Товар': tovar,
+        'Вага' : vaga
+    }
+    table = pd.DataFrame(table_data)
+    st.dataframe(table)
+
+locations = []
+for i in address:
+    locations.append(i[0][0])
+def create_table_lorry(l):
+    number_car = []
+    t = []
+    for i in l:
+        number_car.append(i[0])
+        t.append(i[1])
+    table_data = {
+        "Номер вантажівки" : number_car,
+        'Вантажопідйомність' : t
+    }
+    table = pd.DataFrame(table_data)
+    st.dataframe(table)
+
+coordinates = {}
+def get_coordinates(address):
+    if address not in coordinates:
+        location = geocode(address)
+        coordinates[address] = (location.latitude, location.longitude)
+    return coordinates[address]
+def define_km(a, b):
+    distance = geodesic(get_coordinates(a), get_coordinates(b)).km
+    return round(float(distance),2)
+def km_table(a):
+    places = a + ["Склад"]
+    coordinates['Склад'] = [49.820161, 24.146288]
+    table = pd.DataFrame(0.0, index=places, columns=places, dtype='float64')
+    for i in places:
+        for j in places:
+            if i!=j:
+                table.loc[i, j] = define_km(i,j)
+    st.dataframe(table)
+if button_create_table:
+    st.session_state.created = True
+if st.session_state.get('created', False):
+    create_table_loc(address)
+    create_table_lorry(lorry)
+    if st.button('Скласти маршрут'):
+        km_table(locations)
+
+import folium
+from streamlit_folium import st_folium
+import json #апішки
+import urllib.request #тож
+
+WAREHOUSE = (49.820161, 24.146288)
+
+def road_between(a, b):
+    """Точки дороги між a і b. Кожна точка це (широта, довгота)."""
+    url = (f"https://routing.openstreetmap.de/routed-car/route/v1/driving/"
+           f"{a[1]},{a[0]};{b[1]},{b[0]}?overview=full&geometries=geojson")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    data = json.loads(urllib.request.urlopen(req, timeout=10).read())
+    points = []
+    for lon, lat in data["routes"][0]["geometry"]["coordinates"]:
+        points.append((lat, lon))
+    return points
+
+
+if st.session_state.get('created', False):
+    st.subheader("Карта")
+
+    # координати адрес шукаємо один раз і запамятовуєм
+    if "map_points" not in st.session_state:
+        st.session_state.map_points = {}
+    for place in locations[:3]:
+        if place not in st.session_state.map_points:
+            try:
+                st.session_state.map_points[place] = get_coordinates(place)
+            except Exception:
+                st.warning(f"Не вдалося знайти на карті: {place}")
+
+    # оце вже карта
+    m = folium.Map(location=WAREHOUSE, zoom_start=12)
+    folium.Marker(WAREHOUSE, tooltip="Склад", icon=folium.Icon(color="red")).add_to(m)
+    for place in locations:
+        if place in st.session_state.map_points:
+            folium.Marker(st.session_state.map_points[place], tooltip=place, icon=folium.Icon(color="blue")).add_to(m)
+
+    # тест: дорога від складу до першої адреси
+    if locations and locations[0] in st.session_state.map_points:
+        try:
+            first = st.session_state.map_points[locations[0]]
+            line = road_between(WAREHOUSE, first)
+            folium.PolyLine(line, color="blue", weight=5).add_to(m)
+        except Exception:
+            st.warning("Не вдалося отримати маршрут з сервера")
+
+    # тестовий маршрут: склад далі усі адреси по порядку і потім назад в склад
+    test_route = [WAREHOUSE]
+    for place in locations:
+        if place in st.session_state.map_points:
+            test_route.append(st.session_state.map_points[place])
+    test_route.append(WAREHOUSE)
+    if "roads" not in st.session_state:
+        st.session_state.roads = {}
+
+    colors = ["blue", "green", "orange", "purple", "darkred", "cadetblue", "black", "pink"]
+    for k in range(len(test_route) - 1):
+        start = test_route[k]
+        finish = test_route[k + 1]
+        try:
+            if (start, finish) not in st.session_state.roads:
+                st.session_state.roads[(start, finish)] = road_between(start, finish)
+            line = st.session_state.roads[(start, finish)]
+            folium.PolyLine(line, color=colors[k % len(colors)], weight=5).add_to(m)
+        except Exception:
+            st.warning("Не вдалося отримати частину маршруту")
+
+    st_folium(m, height=500, use_container_width=True, returned_objects=[])
