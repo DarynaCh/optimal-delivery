@@ -1,17 +1,6 @@
 import random
 import math
 
-# def make_stops(items, depot):
-#     stops = {}
-#     for item in items:
-#         place = item["destination"]
-#         if place == depot:
-#             continue
-#         if place not in stops:
-#             stops[place] = 0
-#         stops[place] += item["weight"]
-#     return stops
-
 
 def two_opt(route, matrix):
     temp = 100.0
@@ -37,7 +26,9 @@ def two_opt(route, matrix):
 
                 delta = new - old
                 if delta < best_delta or (
-                    temp > 1e-4 and random.random() < math.exp(-delta / temp)
+                    delta > 0
+                    and temp > 1e-4
+                    and random.random() < math.exp(-delta / temp)
                 ):
                     best_delta = new - old
                     best_move = i, j
@@ -103,38 +94,6 @@ def route_length(route, dist):
     for i in range(len(route) - 1):
         summary_dist += dist[route[i]][route[i + 1]]
     return summary_dist
-
-
-# def my_permutations(lst):
-#     """
-#     function returns all possible permutations
-#     """
-#     if len(lst) <= 1:
-#         return [lst]
-#     result = []
-#     for i in range(len(lst)):
-#         first = lst[i]
-#         rest = lst[:i] + lst[i + 1 :]
-#         for p in my_permutations(rest):
-#             result.append([first] + p)
-#     return result
-
-
-# def best_way(warehouse, stops, dist):
-#     """
-#     function finds the best way for the delivering
-#     """
-#     all_variants = my_permutations(stops)
-#     best_len = float("inf")
-#     best_route = []
-#     for lst in all_variants:
-#         lst = [warehouse] + lst
-#         lst.append(warehouse)
-#         route = route_length(lst, dist)
-#         best_len = min(best_len, route)
-#         if best_len == route:
-#             best_route = lst
-#     return (best_len, best_route)
 
 
 def held_karp(warehouse, stops, dist):
@@ -289,4 +248,6 @@ def plan(matrix, demand, trucks):
         score, result = balance_routes(routes, weights, trucks, new_matrix, origin)
         if score < best_score:
             best_score, best_result = score, result
-    return best_result
+    return [
+        [point for point, weight in route] for truck in best_result for route in truck
+    ]
