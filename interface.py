@@ -31,7 +31,7 @@ def read_file(file_path):
                 address = address.lstrip('м. ')
                 goods = goods.strip()
                 kg = kg.strip()
-                if check_existance_address(address):
+                if check_existance_address(address) and "Винники" in address:
                     result_address.append([[address],[goods],[kg]])
             else:
                 line = line.lstrip('#')
@@ -112,6 +112,7 @@ import folium
 from streamlit_folium import st_folium
 import json #апішки
 import urllib.request #тож
+from final_planner import plan
 
 WAREHOUSE = (49.820161, 24.146288)
 
@@ -127,18 +128,79 @@ def road_between(a, b):
     return points
 
 
+def make_matrix(coords_list):
+    """Відстані між усіма точками по дорогах (км). Склад першим."""
+    coords = ";".join(f"{lon},{lat}" for lat, lon in coords_list)
+    url = f"https://routing.openstreetmap.de/routed-car/table/v1/driving/{coords}?annotations=distance"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    data = json.loads(urllib.request.urlopen(req, timeout=10).read())
+    matrix = []
+    for row in data["distances"]:
+        matrix.append([d / 1000 for d in row])   # метри -> км
+    return matrix
+
+
 if st.session_state.get('created', False):
     st.subheader("Карта")
 
     # координати адрес шукаємо один раз і запамятовуєм
     if "map_points" not in st.session_state:
         st.session_state.map_points = {}
-    for place in locations[:3]:
+    for place in locations:
         if place not in st.session_state.map_points:
             try:
                 st.session_state.map_points[place] = get_coordinates(place)
             except Exception:
                 st.warning(f"Не вдалося знайти на карті: {place}")
+
+
+    if st.button("Побудувати оптимальні маршрути"):
+        missing = []
+        for place in locations:
+            if place not in st.session_state.map_points:
+                missing.append(place)
+        if missing:
+            st.error(f"Немає координат для: {missing}")
+        else:
+            coords_list = [WAREHOUSE]
+            for place in locations:
+                coords_list.append(st.session_state.map_points[place])
+
+            demand = [0]
+            for item in address:
+                demand.append(float(item[2][0]))     # вага з рядка файлу
+
+            capacities = []
+            for lor in lorry:
+                capacities.append(float(lor[1]))     # вантажопідйомність кожної вантажівки
+
+            try:
+                matrix = make_matrix(coords_list)
+                routes = plan(matrix, demand, capacities)
+                print("--- що ми віддали в plan ---")
+                print("ваги:", demand)
+                print("вантажівки:", capacities)
+                print("матриця (км):")
+                for row in matrix:
+                    print([round(d, 1) for d in row])
+
+                print("--- що повернув plan ---")
+                print("сирий результат:", routes)
+
+                places = ["Склад"] + locations
+                for number, route in enumerate(routes, start=1):
+                    names = []
+                    for idx in route:
+                        names.append(places[idx])
+                    length = 0
+                    for k in range(len(route) - 1):
+                        length += matrix[route[k]][route[k + 1]]
+                    print(f"Рейс {number}: {' -> '.join(names)}  ({round(length, 1)} км)")
+                st.session_state.plan_result = {"routes": routes, "coords": coords_list, "matrix": matrix}
+                st.write(routes)
+            except Exception as e:
+                st.error(f"Не вдалося побудувати маршрути: {e}")
+
 
     # оце вже карта
     m = folium.Map(location=WAREHOUSE, zoom_start=12)
@@ -147,34 +209,28 @@ if st.session_state.get('created', False):
         if place in st.session_state.map_points:
             folium.Marker(st.session_state.map_points[place], tooltip=place, icon=folium.Icon(color="blue")).add_to(m)
 
-    # тест: дорога від складу до першої адреси
-    if locations and locations[0] in st.session_state.map_points:
-        try:
-            first = st.session_state.map_points[locations[0]]
-            line = road_between(WAREHOUSE, first)
-            folium.PolyLine(line, color="blue", weight=5).add_to(m)
-        except Exception:
-            st.warning("Не вдалося отримати маршрут з сервера")
+    # вже не пробнік
+    result = st.session_state.get("plan_result")
+    if result:
+        colors = ["blue", "green", "orange", "purple", "darkred", "cadetblue", "black", "pink"]
+        if "roads" not in st.session_state:
+            st.session_state.roads = {}
 
-    # тестовий маршрут: склад далі усі адреси по порядку і потім назад в склад
-    test_route = [WAREHOUSE]
-    for place in locations:
-        if place in st.session_state.map_points:
-            test_route.append(st.session_state.map_points[place])
-    test_route.append(WAREHOUSE)
-    if "roads" not in st.session_state:
-        st.session_state.roads = {}
+        for number, route in enumerate(result["routes"]):
+            route_coords = []
+            for idx in route:
+                route_coords.append(result["coords"][idx])    # номер точки -> координати
 
-    colors = ["blue", "green", "orange", "purple", "darkred", "cadetblue", "black", "pink"]
-    for k in range(len(test_route) - 1):
-        start = test_route[k]
-        finish = test_route[k + 1]
-        try:
-            if (start, finish) not in st.session_state.roads:
-                st.session_state.roads[(start, finish)] = road_between(start, finish)
-            line = st.session_state.roads[(start, finish)]
-            folium.PolyLine(line, color=colors[k % len(colors)], weight=5).add_to(m)
-        except Exception:
-            st.warning("Не вдалося отримати частину маршруту")
+            for k in range(len(route_coords) - 1):
+                start = route_coords[k]
+                finish = route_coords[k + 1]
+                try:
+                    if (start, finish) not in st.session_state.roads:
+                        st.session_state.roads[(start, finish)] = road_between(start, finish)
+                    line = st.session_state.roads[(start, finish)]
+                    folium.PolyLine(line, color=colors[number % len(colors)], weight=5, opacity=0.8).add_to(m)
+                except Exception:
+                    st.warning("Не вдалося отримати частину маршруту")
+
 
     st_folium(m, height=500, use_container_width=True, returned_objects=[])
