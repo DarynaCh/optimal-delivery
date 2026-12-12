@@ -123,6 +123,11 @@ if st.session_state.get("created", False):
         km_table(locations)
 
 
+# внизу вже Лідине
+
+# cd "C:\Users\lidia\OneDrive\Документи\programming_hw"
+# streamlit run main-day2.py
+
 import folium
 from streamlit_folium import st_folium
 import json  # апішки
@@ -235,7 +240,7 @@ if st.session_state.get("created", False):
 
         drivers = result["routes"]
 
-        # підписи для нашого вибору  - номери вантажівок
+        # підписи для вибору: номери вантажівок
         labels = []
         for number in range(len(drivers)):
             labels.append(lorry[number][0])
@@ -269,3 +274,40 @@ if st.session_state.get("created", False):
                         st.warning("Не вдалося отримати частину маршруту")
 
     st_folium(m, height=500, use_container_width=True, returned_objects=[])
+
+    if result:
+        # назви точок і ваги за номером (індекс 0 це склад)
+        places = ["Склад"] + locations
+        weights = [0]
+        for item in address:
+            weights.append(float(item[2][0]))
+
+        rows = []
+        for number, trips in enumerate(result["routes"]):
+            for trip_number, route in enumerate(trips, start=1):
+                names = []
+                load = 0
+                length = 0
+                for k, idx in enumerate(route):
+                    names.append(places[idx])
+                    load += weights[idx]
+                    if k > 0:
+                        length += result["matrix"][route[k - 1]][idx]
+                rows.append(
+                    {
+                        "Вантажівка": lorry[number][0],
+                        "Вантажопідйомність": lorry[number][1],
+                        "Захід": trip_number,
+                        "Завантаження": load,
+                        "Довжина (км)": round(length, 1),
+                        "Маршрут": " → ".join(names),
+                    }
+                )
+
+        st.subheader("Маршрути вантажівок")
+        st.dataframe(
+            pd.DataFrame(rows),
+            hide_index=True,
+            use_container_width=True,
+            column_config={"Маршрут": st.column_config.TextColumn(width="large")},
+        )
