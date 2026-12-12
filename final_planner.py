@@ -208,26 +208,6 @@ def assign_trips(routes, demand, trucks, matrix, origin):
     return (max(distances), sum(distances)), result
 
 
-def balance_routes(routes, demand, trucks, matrix, origin):
-    routes = [r for r in routes if len(r) > 2]
-    best_score, best_result = assign_trips(routes, demand, trucks, matrix, origin)
-    while True:
-        best_routes = None
-        for k, route in enumerate(routes):
-            for i in range(2, len(route) - 1):
-                a = route[:i] + [0]
-                b = [0] + route[i:]
-                candidate = routes[:k] + [a, b] + routes[k + 1 :]
-                score, result = assign_trips(candidate, demand, trucks, matrix, origin)
-                if score < best_score:
-                    best_score = score
-                    best_result = result
-                    best_routes = candidate
-        if best_routes is None:
-            return best_score, best_result
-        routes = best_routes
-
-
 def plan(matrix, demand, trucks):
     best_score = (float("inf"), float("inf"))
     best_result = None
@@ -239,15 +219,15 @@ def plan(matrix, demand, trucks):
         best = sum(route_length(r, new_matrix) for r in routes)
         while True:
             candidate = [r.copy() for r in routes]
-            candidate = two_opt_star(candidate, weights, caps, new_matrix)
             candidate = [optimize_route(r, new_matrix) for r in candidate]
+            candidate = two_opt_star(candidate, weights, caps, new_matrix)
             now = sum(route_length(r, new_matrix) for r in candidate)
             if now >= best:
                 break
             routes, best = candidate, now
-        score, result = balance_routes(routes, weights, trucks, new_matrix, origin)
-        if score < best_score:
+        score, result = assign_trips(routes, weights, trucks, new_matrix, origin)
+        if score[1] < best_score[1]:
             best_score, best_result = score, result
     return [
-        [point for point, weight in route] for truck in best_result for route in truck
+        [[point for point, weight in route] for route in truck] for truck in best_result
     ]
