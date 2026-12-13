@@ -115,7 +115,6 @@ def held_karp(warehouse, stops, dist):
                     continue
                 new_vis_shops = (visited_shops | {shop}, shop)
                 new_distance = distance + dist[current_shop][shop]
-
                 if (
                     new_vis_shops not in new_table
                     or new_distance < new_table[new_vis_shops]
