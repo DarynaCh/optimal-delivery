@@ -249,5 +249,6 @@ def plan(matrix, demand, trucks):
         if score < best_score:
             best_score, best_result = score, result
     return [
-        [point for point, weight in route] for truck in best_result for route in truck
-    ]
+    [[point for point, weight in route] for route in truck]
+    for truck in best_result
+]
